@@ -14,6 +14,7 @@
       <button role="tab" data-view="weekly">Predictions</button>
       <button role="tab" data-view="predictor">Matchup</button>
       <button role="tab" data-view="analysis">Game Sim</button>
+      <button role="tab" data-view="props">Props</button>
       <button role="tab" data-view="players">Players</button>
     </nav>
     <label class="season">Season <select id="season"></select></label>
@@ -113,6 +114,14 @@
       <div id="lab-out"></div>
     </section>
 
+    <section id="props" class="view" hidden>
+      <div class="controls">
+        <select id="props-game" aria-label="Game"></select>
+      </div>
+      <p class="note" id="props-note"></p>
+      <div id="props-out"></div>
+    </section>
+
     <section id="players" class="view" hidden>
       <div class="controls">
         <div class="segmented" id="player-kind">
@@ -137,6 +146,7 @@
   <script src="charts.js"></script>
   <script src="value.js"></script>
   <script src="analysis.js"></script>
+  <script src="props.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

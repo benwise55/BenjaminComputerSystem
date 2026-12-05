@@ -2,7 +2,7 @@
 // Serve this folder (python3 -m http.server) rather than opening the file directly:
 // browsers block fetch() from file:// pages.
 
-const state = { season: null, teams: [], model: null, players: null, score: null, script: null, schedule: [], injuries: null, kind: 'passing', sort: {}, matchup: {}, price: {} };
+const state = { season: null, teams: [], model: null, players: null, score: null, script: null, schedule: [], injuries: null, playerSim: null, kind: 'passing', sort: {}, matchup: {}, price: {} };
 const $ = (id) => document.getElementById(id);
 
 const fmt = {
@@ -1474,6 +1474,7 @@ const weeklyColumns = [
   { key: 'kickoff_sort', label: 'Date/Time', text: true, render: (r) => formatDateTime(r) },
   { key: 'matchup_name', label: 'Matchup', text: true, cls: 'team matchup-cell', render: (r) => r.matchup_html },
   { key: 'win_sort', label: 'To win', title: 'Straight-up pick from the composite - the week-varying mix of models, the same one the Matchup page blends. Fitted on one season and scored on the other over 2024-25, it beat the flat EPA + success-Elo average at picking winners in every part of the season', render: (r) => renderWin(r) },
+  { key: 'ps_margin', label: 'Player sim', title: 'The player-by-player simulator (ncaa_sim.player, trait ratings), 10,000 games, for a sanity check against the other models. It is not in any blend. Its team tendency inputs are stale in 2026 and it has not beaten the other models on held-out games. Its simulated box scores are on the Props tab', render: (r) => formatLine(r.home, r.away, r.ps_margin, r.ps_p) },
   { key: 'epa_margin', label: 'EPA Line', title: 'Opponent-adjusted EPA predicted line. Bold indicates favorite', render: (r) => formatLine(r.home, r.away, r.epa_margin, r.epa_p) },
   { key: 'success_margin', label: 'Success Elo', title: 'Play-success Elo predicted line. Bold indicates favorite', render: (r) => formatLine(r.home, r.away, r.success_margin, r.success_p) },
   { key: 'mix_margin', label: 'Model line', defaultSort: true, title: 'The line this game should carry, from a fit of the cover itself - how far the final margin lands from the line - on the game script, success Elo, score Elo and the line together, with its own coefficients for in-conference, non-conference and FCS-vs-FCS games. It needs a line to shade, so it is blank where there is no spread, and it is switched off before week 3, where the models have no season behind them and add nothing to the line. Held out one season at a time it picks 51.7% of the games it now prices, where -110 breaks even at 52.4%. This is the number the Edge column is measured against', render: (r) => (r.hasVegas && r.atsGated ? `<span class="sub" title="The spread fit is switched off before week 3: with no current-season games behind them the three models add nothing to the closing line there (jointly F(3,1877) = 0.50, against 6.87 in weeks 3-8), and held out they pick 49.8% of those 1,882 games. The line itself is the whole answer this early.">Too early</span>` : formatLine(r.home, r.away, r.mix_margin)) },
@@ -1482,6 +1483,15 @@ const weeklyColumns = [
   { key: 'signal_sort', label: 'Agreement', text: true, title: 'Whether the two models pick the same side against the spread. Hover a badge for how that rule did over 2024-25 - none of them beat the closing line', render: (r) => renderSignalBadge(r) },
   { key: 'result', label: 'Score', text: true, render: (r) => r.result_html || '–' },
 ];
+
+// The player engine's summary for a schedule row, oriented to the row's home side. The engine is
+// keyed by ESPN game id; its NCAA team names say whether the two feeds agree on which side is home.
+function playerSimFor(g) {
+  const s = state.playerSim && state.playerSim.games && state.playerSim.games[String(g.game_id)];
+  if (!s) return null;
+  const flip = s.home_ncaa && s.home_ncaa !== g.home && s.away_ncaa === g.home;
+  return flip ? { margin: -s.margin_mean, p: 1 - s.win_home } : { margin: s.margin_mean, p: s.win_home };
+}
 
 function fillWeeks() {
   const weeks = [...new Set(state.schedule.map((g) => g.week).filter((w) => w !== null && w !== undefined))].sort((a, b) => a - b);
@@ -1574,6 +1584,8 @@ function showWeeklyPredictions() {
     let edge = null, hasVegas = false, atsLive = false, atsGated = false, modelsAgreeATS = false, isStrongSignal = false, atsPick = '';
     let modelsAgreeSU = false, suPick = '';
     let winMargin = null, winP = null, winPick = '', mixM = null;
+    // the player engine's pregame prediction, written by ncaa_sim.player.predict (upcoming games only)
+    const ps = playerSimFor(g);
 
     if (h && a) {
       epaMargin = h.epa_rating - a.epa_rating + side * m.home_field_points;
@@ -1690,6 +1702,8 @@ function showWeeklyPredictions() {
       blend_margin: blendMargin,
       blend_p: blendP,
       mix_margin: mixM,
+      ps_margin: ps ? ps.margin : null,
+      ps_p: ps ? ps.p : null,
       win_margin: winMargin,
       win_p: winP,
       win_pick: winPick,
@@ -1829,6 +1843,8 @@ async function loadSeason(season) {
   // A season that was never fetched for, or one old enough that the report has gone, simply has
   // no panel - the matchup still reads the same without it.
   state.injuries = await getJSON(`${base}/injuries.json`).catch(() => null);
+  // the player engine's predictions and box scores (Predictions column, Props tab); absent for most seasons
+  state.playerSim = await getJSON(`${base}/player_sim.json`).catch(() => null);
   scriptCache.clear();
   fillConferences();
   fillTeamSelects();
@@ -1839,6 +1855,7 @@ async function loadSeason(season) {
   showPrediction();
   showPlayers();
   if (!$('analysis').hidden && typeof labShow === 'function') labShow();
+  if (typeof propsShow === 'function') propsShow();
 }
 
 function showView(view) {
@@ -1846,6 +1863,7 @@ function showView(view) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== view; });
   drawCharts();      // a hidden chart has no width to draw itself at, so it waits until it is shown
   if (view === 'analysis' && typeof labShow === 'function') { labShow(); labDrawCharts(); }
+  if (view === 'props' && typeof propsShow === 'function') propsShow();
   try {
     localStorage.setItem('cfb-view', view);
     history.replaceState(null, '', `#${view}`);

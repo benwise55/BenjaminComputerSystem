@@ -799,6 +799,32 @@ function blendWeights(week, available) {
   return out;
 }
 
+// The composite the Predictions page's To win column shows, for one matchup: `h` and `a` are team
+// rows, `side` is 1 when h is at home and 0 on a neutral field, `script` the simulator's result
+// for the pair (or null when it has none). Shared with the Playoff tab, which must price every
+// possible bracket game exactly as this page would price it as a fixture.
+function compositePrediction(h, a, side, week, script) {
+  const m = state.model;
+  const epaMargin = h.epa_rating - a.epa_rating + side * m.home_field_points;
+  const diff = h.success_tier - a.success_tier + side * (m.success_home_tiers ?? 0);
+  const eloMarginRaw = h.elo_points - a.elo_points + side * m.elo_home_points;
+  const parts = {
+    script: script && { margin: script.margin, p: script.p },
+    elo: { margin: eloMarginRaw * ELO_MARGIN_GAIN, p: null },
+    epa: { margin: epaMargin, p: normalCdf(epaMargin / m.margin_sd) },
+    success: { margin: successEloMargin(diff, division(h), division(a)), p: tierWin(diff, m.randomness_factor) },
+  };
+  const eloSdRow = m.elo_points_per_tier * Math.sqrt(h.elo_off_sd ** 2 + a.elo_def_sd ** 2 + a.elo_off_sd ** 2 + h.elo_def_sd ** 2);
+  // the ungained margin, so the win chance keeps the basis WIN_STRETCH was fitted on
+  parts.elo.p = normalCdf(eloMarginRaw / eloSdRow);
+  const wts = blendWeights(week, parts);
+  let margin = 0;
+  for (const [k, wgt] of Object.entries(wts)) margin += wgt * parts[k].margin;
+  // see MARGIN_MIX_GAIN and MARGIN_MIX_HOME; `side` is 0 on a neutral field
+  margin = margin * marginMixGain(h, a, wts) + side * marginMixHome(h, a, wts);
+  return { parts, wts, margin, p: compositeWin(wts, parts) };
+}
+
 // ---------------------------------------------------------------- injuries
 
 // What a team loses if a listed player does not play, in that player's own currency. Offensive
@@ -1608,22 +1634,10 @@ function showWeeklyPredictions() {
         if (performance.now() < budget) script = scriptRun(g.home, g.away, g.neutral, g.week, gcond);
         else { script = null; unsimulated.push(g); }
       }
-      const eloMarginRaw = h.elo_points - a.elo_points + side * m.elo_home_points;
-      const parts = {
-        script: script && { margin: script.margin, p: script.p },
-        elo: { margin: eloMarginRaw * ELO_MARGIN_GAIN, p: null },
-        epa: { margin: epaMargin, p: epaP },
-        success: { margin: successMargin, p: successP },
-      };
-      const eloSdRow = m.elo_points_per_tier * Math.sqrt(h.elo_off_sd ** 2 + a.elo_def_sd ** 2 + a.elo_off_sd ** 2 + h.elo_def_sd ** 2);
-      // the ungained margin, so the win chance keeps the basis WIN_STRETCH was fitted on
-      parts.elo.p = normalCdf(eloMarginRaw / eloSdRow);
-      const wts = blendWeights(g.week ?? 99, parts);
-      winMargin = 0;
-      for (const [k, wgt] of Object.entries(wts)) winMargin += wgt * parts[k].margin;
-      // see MARGIN_MIX_GAIN and MARGIN_MIX_HOME; `side` is 0 on a neutral field
-      winMargin = winMargin * marginMixGain(h, a, wts) + side * marginMixHome(h, a, wts);
-      winP = compositeWin(wts, parts);
+      const comp = compositePrediction(h, a, side, g.week ?? 99, script);
+      const parts = comp.parts;
+      winMargin = comp.margin;
+      winP = comp.p;
       winPick = winP >= 0.5 ? g.home : g.away;
       if (g.spread !== null && g.spread !== undefined && !Number.isNaN(g.spread)) {
         hasVegas = true;
@@ -1845,6 +1859,8 @@ async function loadSeason(season) {
   state.injuries = await getJSON(`${base}/injuries.json`).catch(() => null);
   // the player engine's predictions and box scores (Predictions column, Props tab); absent for most seasons
   state.playerSim = await getJSON(`${base}/player_sim.json`).catch(() => null);
+  // the playoff bracket (Playoff tab); only a season with data/cfp_bracket_<season>.json has one
+  state.bracket = await getJSON(`${base}/bracket.json`).catch(() => null);
   scriptCache.clear();
   fillConferences();
   fillTeamSelects();
@@ -1856,6 +1872,7 @@ async function loadSeason(season) {
   showPlayers();
   if (!$('analysis').hidden && typeof labShow === 'function') labShow();
   if (typeof propsShow === 'function') propsShow();
+  if (!$('playoff').hidden && typeof bracketShow === 'function') bracketShow();
 }
 
 function showView(view) {
@@ -1864,6 +1881,7 @@ function showView(view) {
   drawCharts();      // a hidden chart has no width to draw itself at, so it waits until it is shown
   if (view === 'analysis' && typeof labShow === 'function') { labShow(); labDrawCharts(); }
   if (view === 'props' && typeof propsShow === 'function') propsShow();
+  if (view === 'playoff' && typeof bracketShow === 'function') bracketShow();
   try {
     localStorage.setItem('cfb-view', view);
     history.replaceState(null, '', `#${view}`);

@@ -15,6 +15,7 @@
       <button role="tab" data-view="predictor">Matchup</button>
       <button role="tab" data-view="analysis">Game Sim</button>
       <button role="tab" data-view="props">Props</button>
+      <button role="tab" data-view="playoff">Playoff</button>
       <button role="tab" data-view="players">Players</button>
     </nav>
     <label class="season">Season <select id="season"></select></label>
@@ -122,6 +123,30 @@
       <div id="props-out"></div>
     </section>
 
+    <section id="playoff" class="view" hidden>
+      <h2 id="playoff-title" class="section-title"></h2>
+      <p class="note" id="playoff-note"></p>
+      <h3 class="section-sub">Chance of reaching each round</h3>
+      <div class="table-wrap"><table id="playoff-table"></table></div>
+      <h3 class="section-sub">The bracket</h3>
+      <div id="playoff-bracket" class="bracket"></div>
+      <h3 class="section-sub">Most likely title games</h3>
+      <div class="table-wrap"><table id="playoff-finals"></table></div>
+      <h3 class="section-sub">Championship odds</h3>
+      <p class="note" id="playoff-champ-note"></p>
+      <div class="table-wrap"><table id="playoff-champ"></table></div>
+      <h3 class="section-sub">Pick your bracket</h3>
+      <p class="note">Game by game: each game shows the model's chance for each side. Click the team you have
+        winning and it moves on to its next game. Click it again to take the pick back. Played games are fixed at
+        their result. Your picks are kept in this browser.</p>
+      <div class="pick-controls">
+        <button id="playoff-favs" type="button">Pick the favourites for the rest</button>
+        <button id="playoff-clear" type="button">Clear my picks</button>
+        <span id="playoff-pick-status"></span>
+      </div>
+      <div id="playoff-picks" class="bracket"></div>
+    </section>
+
     <section id="players" class="view" hidden>
       <div class="controls">
         <div class="segmented" id="player-kind">
@@ -147,6 +172,7 @@
   <script src="value.js"></script>
   <script src="analysis.js"></script>
   <script src="props.js"></script>
+  <script src="bracket.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

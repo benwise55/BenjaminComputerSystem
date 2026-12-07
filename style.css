@@ -292,3 +292,30 @@ button.primary:disabled, button.quiet:disabled { opacity: .5; cursor: default; }
   .lab-ex-head, .lab-ex-row { grid-template-columns: 70px 1fr 84px 52px; gap: 6px; }
   .lab-cond { min-width: 0; }
 }
+
+/* Playoff tab */
+.section-title { font-size: 17px; margin: 4px 0 2px; }
+.section-sub { font-size: 14px; margin: 22px 0 8px; color: var(--muted); font-weight: 600; }
+.bracket { display: grid; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 14px; overflow-x: auto; }
+.bracket-col { display: flex; flex-direction: column; justify-content: space-around; gap: 12px; }
+.bracket-col h4 { margin: 0 0 2px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.bracket-game { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.bracket-head { display: flex; justify-content: space-between; gap: 8px; }
+.bracket-venue { font-size: 11px; margin-bottom: 6px; }
+.bracket-team { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bracket-team .sub, .bracket-line, .bracket-venue { color: var(--muted); font-size: 12px; }
+.bracket-line { margin-top: 4px; }
+.pick-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
+.pick-controls button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font: inherit; cursor: pointer; }
+.pick-controls button:hover { background: var(--row-hover); }
+.pick-team { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin: 3px 0;
+  padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  font: inherit; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
+button.pick-team { cursor: pointer; }
+button.pick-team:hover:not(:disabled) { border-color: var(--accent); }
+.pick-team.picked { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.pick-team.out { opacity: .5; }
+.pick-team:disabled { cursor: default; }
+.pick-empty { color: var(--muted); font-style: italic; white-space: normal; justify-content: flex-start; }
+.bracket-game.next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

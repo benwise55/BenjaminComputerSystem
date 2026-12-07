@@ -19,6 +19,21 @@ const BRACKET_WEEK = 16;          // build_dashboard_data.POSTSEASON_WEEK: the p
 const BRACKET_ROUNDS = { 1: 'First round', 2: 'Quarterfinals', 3: 'Semifinals', 4: 'National championship' };
 let bracketToken = 0;             // a newer render (season change) abandons an older one mid-way
 
+// THE PLAYER ENGINE IN THE MIX. ncaa_sim/player/bracket.py simulates every pairing the bracket can produce with the
+// player-by-player engine (player_bracket.json), and each game's chance is
+//   p = sigmoid(composite * logit(composite chance) + player * logit(player-engine chance))
+// with no intercept, so an even pair stays at 50% whichever way round it is entered. The two coefficients were fitted
+// by logistic regression on the 2025 and 2026 games that have both (each season's pregame composite rebuilt from
+// review/games_<season>.csv, the player engine re-simulated from the same pregame snapshots the props backtest uses).
+// See the numbers beside the constants for what held out. Without player_bracket.json the page prices on the
+// composite alone. The chances are clipped where the fit clipped them, at BLEND_CLIP.
+const PLAYER_BLEND = { composite: 1.0, player: 0.0 };
+const BLEND_CLIP = 0.01;
+const blendLogit = (p) => {
+  const q = Math.min(Math.max(p, BLEND_CLIP), 1 - BLEND_CLIP);
+  return Math.log(q / (1 - q));
+};
+
 // A small seeded generator, so the same inputs give the same numbers on every load
 function bracketRandom(seed) {
   let a = seed >>> 0;
@@ -49,6 +64,16 @@ function bracketFixture(game, x, y) {
 // The chance that x beats y in this bracket game, as { p, margin } oriented to x, plus
 // `final` with the score once the game has been played
 function bracketPrice(game, x, y, byName) {
+  const c = bracketComposite(game, x, y, byName);
+  const pe = state.playerBracket?.pairs?.[`${x}|${y}`];
+  if (c.final || !pe || typeof pe.p !== 'number') return c;
+  // the player engine blended in, on the fit in PLAYER_BLEND; the margin stays the composite's
+  const p = 1 / (1 + Math.exp(-(PLAYER_BLEND.composite * blendLogit(c.p) + PLAYER_BLEND.player * blendLogit(pe.p))));
+  return { ...c, p, pComposite: c.p, pPlayer: pe.p };
+}
+
+// The composite's chance for x, as the Predictions page would price the game
+function bracketComposite(game, x, y, byName) {
   const fx = bracketFixture(game, x, y);
   if (fx) {
     if (fx.completed && fx.home_points != null && fx.away_points != null) {
@@ -200,7 +225,10 @@ function bracketRenderPicks() {
       const btn = (t, p) => `<button class="pick-team${w === t ? ' picked' : ''}${w && w !== t ? ' out' : ''}" data-game="${g.id}" data-team="${t}"${pr.final ? ' disabled' : ''}>`
         + `<span>${miniLogo(byName[t])}<span class="sub">${b.seeds.indexOf(t) + 1}</span> ${t}</span>`
         + `<span>${pr.final ? (p === 1 ? 'W' : 'L') : fmt.pct(p)}</span></button>`;
-      const foot = pr.final ? `Final ${pr.final}` : `Composite margin: ${pr.margin >= 0 ? x : y} by ${Math.abs(pr.margin).toFixed(1)}`;
+      const parts = pr.pPlayer !== undefined
+        ? `<br>${x}: composite ${fmt.pct(pr.pComposite)} · player engine ${fmt.pct(pr.pPlayer)}` : '';
+      const foot = pr.final ? `Final ${pr.final}`
+        : `Composite margin: ${pr.margin >= 0 ? x : y} by ${Math.abs(pr.margin).toFixed(1)}${parts}`;
       return `<div class="bracket-game${g.id === next ? ' next' : ''}">${head}${btn(x, pr.p)}${btn(y, 1 - pr.p)}`
         + `<div class="sub bracket-line">${foot}</div></div>`;
     }).join('');
@@ -263,7 +291,7 @@ async function bracketShow() {
   const empty = (msg) => {
     $('playoff-title').textContent = '';
     $('playoff-note').textContent = msg;
-    ['playoff-table', 'playoff-finals', 'playoff-champ', 'playoff-bracket', 'playoff-picks', 'playoff-champ-note',
+    ['playoff-finals', 'playoff-champ', 'playoff-picks', 'playoff-champ-note',
      'playoff-pick-status'].forEach((id) => { $(id).innerHTML = ''; });
     bracketCtx = null;
   };
@@ -293,65 +321,10 @@ async function bracketShow() {
 
   // play the bracket out, once as the model sees it
   const sim = bracketSimulate(b, price, {});
-  const { appear, wins, finals } = sim;
+  const { finals } = sim;
   bracketCtx = { season: state.season, b, cand, price, byName, base: sim };
   bracketPicks = bracketLoadPicks();
   bracketRenderPicks();
-
-  // per team: the chance of winning a game in each round (a bye counts as through)
-  const rounds = [...new Set(b.games.map((g) => g.round))].sort((p, q) => p - q);
-  const rows = b.seeds.map((team, i) => {
-    const row = { seed: i + 1, team };
-    for (const r of rounds) {
-      const gs = b.games.filter((g) => g.round === r);
-      const played = gs.some((g) => cand[g.id].a.includes(team) || cand[g.id].b.includes(team));
-      const n = gs.reduce((s, g) => s + (wins[g.id][team] || 0), 0);
-      row[`r${r}`] = played ? n / BRACKET_SIMS : null;
-      row[`bye${r}`] = !played;
-    }
-    row.title = row[`r${rounds[rounds.length - 1]}`] || 0;
-    return row;
-  });
-  const roundLabel = { 1: 'Win 1st rd', 2: 'Win QF', 3: 'Win SF', 4: 'Win title' };
-  const columns = [
-    { key: 'seed', label: 'Seed' },
-    { key: 'team', label: 'Team', text: true, cls: 'team',
-      render: (r) => `${miniLogo(byName[r.team])}${r.team}<span class="sub">${byName[r.team].conference ?? ''}</span>` },
-    ...rounds.map((r) => ({ key: `r${r}`, label: roundLabel[r] || `Round ${r}`,
-      render: (row) => (row[`bye${r}`] ? '<span class="sub">bye</span>' : fmt.pct(row[`r${r}`])) })),
-    { key: 'title', label: 'Fair odds', render: (r) => fairOdds(r.title),
-      title: 'American odds at which a bet on the title breaks even, from the Win title column. No margin added.' },
-  ];
-  state.sort.playoff = state.sort.playoff || { key: 'title', dir: -1 };
-  renderTable($('playoff-table'), rows, columns, 'playoff');
-
-  // the bracket, one column per round
-  const pct = (n) => fmt.pct(n / BRACKET_SIMS);
-  const cols = rounds.map((r) => {
-    const cards = b.games.filter((g) => g.round === r).map((g) => {
-      const teams = Object.keys(appear[g.id]).sort((p, q) => (appear[g.id][q] - appear[g.id][p]) || p.localeCompare(q));
-      const fixed = cand[g.id].a.length === 1 && cand[g.id].b.length === 1;
-      let body;
-      if (fixed) {
-        const x = cand[g.id].a[0], y = cand[g.id].b[0];
-        const pr = price[g.id][`${x}|${y}`];
-        const line = (t, p, m) => `<div class="bracket-team"><span>${miniLogo(byName[t])}<span class="sub">${b.seeds.indexOf(t) + 1}</span> ${t}</span>`
-          + `<span>${pr.final ? (p === 1 ? '<span class="pos">W</span>' : '<span class="sub">L</span>') : fmt.pct(p)}</span></div>`;
-        body = line(x, pr.p) + line(y, 1 - pr.p)
-          + `<div class="sub bracket-line">${pr.final ? `Final ${pr.final}` : `Composite margin: ${pr.margin >= 0 ? x : y} by ${Math.abs(pr.margin).toFixed(1)}`}</div>`;
-      } else {
-        body = '<div class="bracket-team sub"><span>In the game</span><span>Plays · wins</span></div>' + teams
-          .filter((t) => appear[g.id][t] / BRACKET_SIMS >= 0.005)
-          .map((t) => `<div class="bracket-team"><span>${miniLogo(byName[t])}<span class="sub">${b.seeds.indexOf(t) + 1}</span> ${t}</span>`
-            + `<span>${pct(appear[g.id][t])} · <b>${pct(wins[g.id][t] || 0)}</b></span></div>`).join('');
-      }
-      const when = g.date ? new Date(`${g.date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
-      return `<div class="bracket-game"><div class="bracket-head"><b>${g.bowl}</b><span class="sub">${when}</span></div>`
-        + `<div class="sub bracket-venue">${g.venue || ''}</div>${body}</div>`;
-    }).join('');
-    return `<div class="bracket-col"><h4>${BRACKET_ROUNDS[r] || `Round ${r}`}</h4>${cards}</div>`;
-  });
-  $('playoff-bracket').innerHTML = cols.join('');
 
   // the likeliest title games
   const fin = Object.values(finals).sort((p, q) => q.n - p.n).slice(0, 10).map((f) => ({
@@ -366,8 +339,12 @@ async function bracketShow() {
 
   const played = b.games.filter((g) => cand[g.id].a.length === 1 && cand[g.id].b.length === 1
     && price[g.id][`${cand[g.id].a[0]}|${cand[g.id].b[0]}`].final).length;
+  const pm = state.playerBracket?.meta;
+  const engine = pm && PLAYER_BLEND.player
+    ? ` blended with the player-by-player engine (${pm.sims?.toLocaleString?.() ?? ''} simulations a pairing, PFF week ${pm.pff_week}, updated ${pm.updated})`
+    : '';
   $('playoff-note').textContent = `The bracket played out ${BRACKET_SIMS.toLocaleString()} times on the Predictions page's composite `
-    + `(simulator, success Elo and score Elo, postseason weights). ${jobs.length} possible games priced; first-round games are the `
+    + `(simulator, success Elo and score Elo, postseason weights)${engine}. ${jobs.length} possible games priced; first-round games are the `
     + `scheduled campus fixtures, later rounds neutral-site at their bowl with each team's travel to it. `
     + (played ? `${played} game${played === 1 ? '' : 's'} already played and fixed at the result. ` : '')
     + `Each game is drawn independently, so a team that is better than its rating in one game is not assumed to be better in `

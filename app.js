@@ -1861,6 +1861,8 @@ async function loadSeason(season) {
   state.playerSim = await getJSON(`${base}/player_sim.json`).catch(() => null);
   // the playoff bracket (Playoff tab); only a season with data/cfp_bracket_<season>.json has one
   state.bracket = await getJSON(`${base}/bracket.json`).catch(() => null);
+  // the player engine's chance for every bracket pairing (ncaa_sim/player/bracket.py), blended in on the Playoff tab
+  state.playerBracket = await getJSON(`${base}/player_bracket.json`).catch(() => null);
   scriptCache.clear();
   fillConferences();
   fillTeamSelects();

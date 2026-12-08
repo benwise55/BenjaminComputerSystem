@@ -25,9 +25,17 @@ let bracketToken = 0;             // a newer render (season change) abandons an 
 // with no intercept, so an even pair stays at 50% whichever way round it is entered. The two coefficients were fitted
 // by logistic regression on the 2025 and 2026 games that have both (each season's pregame composite rebuilt from
 // review/games_<season>.csv, the player engine re-simulated from the same pregame snapshots the props backtest uses).
-// See the numbers beside the constants for what held out. Without player_bracket.json the page prices on the
-// composite alone. The chances are clipped where the fit clipped them, at BLEND_CLIP.
-const PLAYER_BLEND = { composite: 1.0, player: 0.0 };
+// Without player_bracket.json the page prices on the composite alone. The chances are clipped where the fit clipped
+// them, at BLEND_CLIP.
+//
+// Held out one season at a time (Brier, composite alone -> with the player engine):
+//   fit 2025, score 2026 (1,421 games): 0.1765 -> 0.1729, -0.0037 (se 0.0012); log loss 0.5217 -> 0.5137
+//   fit 2026, score 2025 (1,382 games): 0.1613 -> 0.1597, -0.0016 (se 0.0017); weeks 5+ only +0.0012 (se 0.0023)
+// so the gain is solid in 2026 and not shown in 2025. The two seasons' fits differ (composite 0.80 / player 0.49
+// against 0.56 / 0.64); these are both seasons pooled, se 0.061 and 0.084. Weeks 10+ alone give 0.70 / 0.43
+// (se 0.10 / 0.14), not different enough to spend a second pair on. The composite here is not fully held out -
+// BLEND_CURVE and WIN_STRETCH were fitted on 2014-26, these seasons included - which flatters it, not the engine.
+const PLAYER_BLEND = { composite: 0.673, player: 0.566 };
 const BLEND_CLIP = 0.01;
 const blendLogit = (p) => {
   const q = Math.min(Math.max(p, BLEND_CLIP), 1 - BLEND_CLIP);
@@ -128,6 +136,7 @@ function bracketSimulate(b, price, picks) {
 
 let bracketCtx = null;            // the priced bracket of the season on screen
 let bracketPicks = {};            // game id -> the team the reader sent through
+let bracketPreview = null;        // the game id whose preview is open, or null
 
 const bracketPickKey = () => `cfb-bracket-picks-${bracketCtx.season}`;
 
@@ -227,14 +236,18 @@ function bracketRenderPicks() {
         + `<span>${pr.final ? (p === 1 ? 'W' : 'L') : fmt.pct(p)}</span></button>`;
       const parts = pr.pPlayer !== undefined
         ? `<br>${x}: composite ${fmt.pct(pr.pComposite)} · player engine ${fmt.pct(pr.pPlayer)}` : '';
+      const open = bracketPreview === g.id;
       const foot = pr.final ? `Final ${pr.final}`
-        : `Composite margin: ${pr.margin >= 0 ? x : y} by ${Math.abs(pr.margin).toFixed(1)}${parts}`;
+        : `Composite margin: ${pr.margin >= 0 ? x : y} by ${Math.abs(pr.margin).toFixed(1)}${parts}`
+          + `<br><button type="button" class="pick-preview${open ? ' open' : ''}" data-preview="${g.id}">`
+          + `${open ? 'Hide preview' : 'Preview'}</button>`;
       return `<div class="bracket-game${g.id === next ? ' next' : ''}">${head}${btn(x, pr.p)}${btn(y, 1 - pr.p)}`
         + `<div class="sub bracket-line">${foot}</div></div>`;
     }).join('');
     return `<div class="bracket-col"><h4>${BRACKET_ROUNDS[r] || `Round ${r}`}</h4>${cards}</div>`;
   });
   $('playoff-picks').innerHTML = cols.join('');
+  bracketRenderPreview();
   const champ = bracketWinner(last, picks);
   $('playoff-pick-status').innerHTML = champ
     ? `Your champion: ${miniLogo(byName[champ])}<b>${champ}</b>. The model gave that ${fmt.pct((base.wins[last.id][champ] || 0) / BRACKET_SIMS)} before any picks.`
@@ -256,7 +269,124 @@ function bracketPickFavourites() {
   bracketSetPicks(picks);
 }
 
+// ---------------------------------------------------------------- game preview
+
+const PREVIEW_MODELS = { script: 'Game script simulator', success: 'Success Elo', elo: 'Score Elo' };
+const PREVIEW_STATS = {
+  pass_yds: ['passing yards', 0], rush_yds: ['rushing yards', 0], rec_tds: ['receiving TDs', 2],
+  rush_tds: ['rushing TDs', 2], sacks: ['sacks', 2], ints: ['interceptions thrown', 2],
+};
+
+// Every model's view of one bracket game, oriented to x: each part of the composite, the composite, the player
+// engine and the blend this page uses. Priced exactly as bracketComposite prices it; the simulator run is cached.
+// The rating models carry a margin but no total, so their scores split the score model's total by their own margin,
+// as the matchup page's projected score does; the two simulators bring their own scores.
+function bracketDetail(game, x, y, byName) {
+  const fx = bracketFixture(game, x, y);
+  let home = x, away = y, neutral = true, week = BRACKET_WEEK, conditions;
+  if (fx) {
+    ({ home, away } = fx);
+    neutral = !!fx.neutral;
+    week = fx.week ?? BRACKET_WEEK;
+    conditions = scriptConditions(fx);
+  } else {
+    const trips = state.bracket.travel || {};
+    const hours = [trips[x]?.[game.id], trips[y]?.[game.id]];
+    if (hours.every((h) => typeof h === 'number')) conditions = { travel: hours };
+  }
+  const side = neutral ? 0 : 1;
+  const script = scriptRun(home, away, neutral, week, conditions);
+  const c = compositePrediction(byName[home], byName[away], side, week, script);
+  const flip = home !== x;
+  const p = (q) => (flip ? 1 - q : q);
+  const pts = (h, a) => (flip ? [a, h] : [h, a]);
+  const split = (margin) => {
+    const pr = state.score ? projectScore(state.score, home, away, side, margin) : null;
+    return pr ? pts(pr.home, pr.away) : null;
+  };
+  const rows = Object.entries(c.wts).sort((u, v) => v[1] - u[1]).map(([k, w]) => ({
+    label: PREVIEW_MODELS[k] || k, weight: w, p: p(c.parts[k].p),
+    score: k === 'script' && script ? pts(script.a, script.b) : split(c.parts[k].margin),
+    scoreNote: k === 'script' ? 'its own simulated score' : 'score model total, split by this margin',
+  }));
+  rows.push({ label: 'Composite (Predictions page)', p: p(c.p), score: split(c.margin), strong: true,
+              scoreNote: 'score model total, split by the composite margin' });
+  const pe = state.playerBracket?.pairs?.[`${x}|${y}`];
+  if (pe) {
+    rows.push({ label: 'Player-by-player engine', p: pe.p, score: pe.pts || null,
+                scoreNote: `its own simulated score, ${pe.sims?.toLocaleString?.() ?? ''} simulations` });
+  }
+  const pr = bracketCtx.price[game.id][`${x}|${y}`];
+  if (pr.pPlayer !== undefined) {
+    rows.push({ label: 'This page (composite + player engine)', p: pr.p, score: null, strong: true,
+                scoreNote: 'a win chance only: the blend has no score of its own' });
+  }
+  return { rows, pe, home, neutral, venue: fx ? null : game.venue };
+}
+
+function bracketLeaderList(team, list) {
+  if (!list?.length) return '<p class="sub">No player lines for this pairing yet.</p>';
+  return `<ul class="preview-leaders">${list.map((l) => {
+    const [label, digits] = PREVIEW_STATS[l.stat] || [l.stat, 2];
+    const v = (q) => q.toFixed(digits);
+    return `<li><b>${l.name}</b> <span class="sub">${l.pos}</span><br>${v(l.win)} ${label}`
+      + ` <span class="sub">· ${v(l.loss)} when ${team} loses</span></li>`;
+  }).join('')}</ul>`;
+}
+
+function bracketRenderPreview() {
+  const el = $('playoff-preview');
+  if (!el) return;
+  const g = bracketPreview && bracketCtx?.b.games.find((q) => q.id === bracketPreview);
+  const [x, y] = g ? bracketSides(g, bracketPicks) : [];
+  if (!g || !x || !y || bracketCtx.price[g.id][`${x}|${y}`].final) {
+    bracketPreview = null;
+    el.innerHTML = '';
+    el.hidden = true;
+    return;
+  }
+  const { byName } = bracketCtx;
+  const d = bracketDetail(g, x, y, byName);
+  const when = g.date ? new Date(`${g.date}T12:00:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : '';
+  const where = d.neutral ? (g.venue || 'neutral site') : `at ${d.home}`;
+  const pct = (q) => (typeof q === 'number' ? fmt.pct(q) : '–');
+  const body = d.rows.map((r) => `<tr${r.strong ? ' class="preview-strong"' : ''}>`
+    + `<td class="team">${r.label}${r.weight !== undefined ? `<span class="sub">${(100 * r.weight).toFixed(0)}% of the composite</span>` : ''}</td>`
+    + `<td title="${r.scoreNote}">${r.score ? `${r.score[0].toFixed(0)}–${r.score[1].toFixed(0)}` : '–'}</td>`
+    + `<td>${pct(r.p)}</td><td>${pct(typeof r.p === 'number' ? 1 - r.p : null)}</td></tr>`).join('');
+  const pe = d.pe;
+  const leaders = pe?.leaders
+    ? `<div class="preview-cols">
+        <div><h5>${miniLogo(byName[x])}If ${x} wins <span class="sub">${fmt.pct(pe.p)} in the engine</span></h5>${bracketLeaderList(x, pe.leaders.x)}</div>
+        <div><h5>${miniLogo(byName[y])}If ${y} wins <span class="sub">${fmt.pct(1 - pe.p)} in the engine</span></h5>${bracketLeaderList(y, pe.leaders.y)}</div>
+      </div>
+      <p class="note">From the player-by-player engine's ${pe.sims?.toLocaleString?.() ?? ''} simulations of this game: for each team,
+        the three player lines that differ most between the simulations it wins and the ones it loses, at most one per
+        player and one per stat (passing yards, rushing yards, rushing TDs, receiving TDs, sacks, interceptions
+        thrown). Each is the player's average over those simulations, so 0.6 rushing TDs is a touchdown in about half
+        of them. Interceptions are the quarterback's: the engine does not credit a defender with the pick. Running
+        yards lead most lists because a team that is ahead runs the ball.</p>`
+    : '<p class="note">No player-engine simulations for this pairing yet.</p>';
+  el.hidden = false;
+  el.innerHTML = `<div class="preview-head"><b>${g.bowl}: ${miniLogo(byName[x])}${x} vs ${miniLogo(byName[y])}${y}</b>`
+    + `<span class="sub">${when}${when ? ', ' : ''}${where}</span>`
+    + `<button type="button" class="pick-preview" data-preview="${g.id}">Close</button></div>`
+    + `<div class="table-wrap"><table class="preview-models"><thead><tr><th>Model</th><th>Score (${x}–${y})</th>`
+    + `<th>${x} win</th><th>${y} win</th></tr></thead><tbody>${body}</tbody></table></div>`
+    + '<p class="note">The simulators bring their own score; Success Elo, Score Elo and the composite split the '
+    + 'score model\'s total by their own margin (hover a score). The Pick your bracket chances are the last row.</p>'
+    + `<h4 class="section-sub">Player engine: who it hinges on</h4>${leaders}`;
+}
+
 document.addEventListener('click', (e) => {
+  const pv = e.target.closest('#playoff button[data-preview]');
+  if (pv && bracketCtx) {
+    const id = pv.dataset.preview;
+    bracketPreview = bracketPreview === id ? null : id;
+    bracketRenderPicks();
+    if (bracketPreview) $('playoff-preview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
   const btn = e.target.closest('#playoff-picks button[data-game]');
   if (btn && bracketCtx) {
     const picks = { ...bracketPicks };
@@ -292,7 +422,8 @@ async function bracketShow() {
     $('playoff-title').textContent = '';
     $('playoff-note').textContent = msg;
     ['playoff-finals', 'playoff-champ', 'playoff-picks', 'playoff-champ-note',
-     'playoff-pick-status'].forEach((id) => { $(id).innerHTML = ''; });
+     'playoff-pick-status', 'playoff-preview'].forEach((id) => { $(id).innerHTML = ''; });
+    bracketPreview = null;
     bracketCtx = null;
   };
   if (!b || !b.games?.length) return empty('No playoff bracket for this season. One is written by build_dashboard_data.py from data/cfp_bracket_<season>.json once the field is set.');

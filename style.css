@@ -319,3 +319,21 @@ button.pick-team:hover:not(:disabled) { border-color: var(--accent); }
 .pick-team:disabled { cursor: default; }
 .pick-empty { color: var(--muted); font-style: italic; white-space: normal; justify-content: flex-start; }
 .bracket-game.next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pick-preview { margin-top: 6px; padding: 3px 10px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.pick-preview:hover, .pick-preview.open { border-color: var(--accent); }
+.preview-panel { margin: 16px 0 4px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px;
+  background: var(--surface); scroll-margin-top: 12px; }
+.preview-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.preview-head .sub { color: var(--muted); font-size: 12px; }
+.preview-head .pick-preview { margin: 0 0 0 auto; }
+.preview-models th:first-child, .preview-models td:first-child { text-align: left; }
+.preview-models td .sub { display: block; color: var(--muted); font-size: 11px; }
+.preview-models tr.preview-strong td { font-weight: 600; }
+.preview-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.preview-cols h5 { margin: 0 0 6px; font-size: 13px; }
+.preview-cols h5 .sub { color: var(--muted); font-weight: 400; font-size: 12px; }
+.preview-leaders { list-style: none; margin: 0; padding: 0; }
+.preview-leaders li { padding: 5px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.preview-leaders li:last-child { border-bottom: 0; }
+.preview-leaders .sub { color: var(--muted); font-size: 12px; }
